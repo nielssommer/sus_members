@@ -225,14 +225,19 @@ export default function RegistrationDetail() {
           addUploadHint: remarkVisibility === 'EXTERNAL' && remarkAddUploadHint,
         }),
       });
-      if (!res.ok) throw new Error('Bemerkung konnte nicht gespeichert werden');
+      const result = await res.json().catch(() => null);
+      if (!res.ok) throw new Error(result?.message ?? 'Bemerkung konnte nicht gespeichert werden');
       setRemarkText('');
       setRemarkAddUploadHint(false);
-      message.success(
-        remarkVisibility === 'EXTERNAL'
-          ? 'Externe Bemerkung gespeichert und E-Mail verschickt'
-          : 'Interne Bemerkung gespeichert'
-      );
+      if (remarkVisibility === 'EXTERNAL' && result?.email?.sent === false) {
+        message.warning(`Bemerkung gespeichert, E-Mail aber nicht versendet: ${result.email.error ?? 'Unbekannter Fehler'}`);
+      } else {
+        message.success(
+          remarkVisibility === 'EXTERNAL'
+            ? 'Externe Bemerkung gespeichert und E-Mail verschickt'
+            : 'Interne Bemerkung gespeichert'
+        );
+      }
       await fetchAll();
     } catch (e: any) {
       message.error(e?.message ?? 'Fehler beim Speichern der Bemerkung');
