@@ -2,7 +2,8 @@
 'use client';
 
 import React, { useEffect, useMemo, useState } from 'react';
-import { Button, Card, Checkbox, Descriptions, Divider, Empty, Input, List, message, Popconfirm, Select, Space, Steps, Tabs, Tag, Typography } from 'antd';
+import { CopyOutlined, EditOutlined } from '@ant-design/icons';
+import { Button, Card, Checkbox, Descriptions, Divider, Empty, Input, List, message, Modal, Popconfirm, Select, Space, Steps, Tabs, Tag, Tooltip, Typography } from 'antd';
 import { useParams, useRouter } from 'next/navigation';
 import MemberLayout from '../../_components/MemberLayout';
 import { MembershipType, gender as Gender, TypeOfApplication, CheckType, RegistrationStatus } from '@/models/enums.model';
@@ -151,6 +152,9 @@ export default function RegistrationDetail() {
   const [remarkText, setRemarkText] = useState('');
   const [remarkVisibility, setRemarkVisibility] = useState<'INTERNAL' | 'EXTERNAL'>('INTERNAL');
   const [remarkAddUploadHint, setRemarkAddUploadHint] = useState(false);
+  const [editField, setEditField] = useState<{ label: string; path: string; value: any } | null>(null);
+  const [editValue, setEditValue] = useState('');
+  const [savingField, setSavingField] = useState(false);
 
   const at = typeof window !== 'undefined' ? localStorage.getItem('accessToken') : null;
 
@@ -276,7 +280,7 @@ export default function RegistrationDetail() {
     push('Eintritt ab', formatDate(r.entryDate));
 
     push('Adresse', r.address);
-    push('PLZ', r.zip);
+    push('PLZ', r.postalCode ?? r.zip ?? r.postcode ?? r.plz);
     push('Ort', r.city);
     push('Telefon', r.phone);
     push('Mobil', r.mobile);
@@ -347,6 +351,44 @@ export default function RegistrationDetail() {
     window.open(`${API_BASE}/admin/registrations/${id}/export-json`, '_blank');
   };
 
+  const copyValue = async (value: any) => {
+    try {
+      await navigator.clipboard.writeText(value === null || value === undefined ? '' : String(value));
+      message.success('Feldwert kopiert.');
+    } catch {
+      message.error('Kopieren war nicht möglich.');
+    }
+  };
+
+  const openEdit = (label: string, path: string, value: any) => {
+    setEditField({ label, path, value });
+    const raw = value === null || value === undefined ? '' : String(value);
+    const isDate = ['birthDate', 'entryDate', 'exitDate', 'inGermanySince'].includes(path.split('.').at(-1) ?? '');
+    setEditValue(isDate ? raw.slice(0, 10) : raw);
+  };
+
+  const saveField = async () => {
+    if (!editField) return;
+    setSavingField(true);
+    try {
+      const res = await fetch(`${API_BASE}/admin/registrations/${id}/field`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json', Authorization: at ? `Bearer ${at}` : '' },
+        credentials: 'include',
+        body: JSON.stringify({ path: editField.path, value: editValue }),
+      });
+      const result = await res.json().catch(() => null);
+      if (!res.ok) throw new Error(result?.message ?? 'Feld konnte nicht gespeichert werden');
+      setEditField(null);
+      await fetchAll();
+      message.success('Feld geändert.');
+    } catch (error: any) {
+      message.error(error?.message ?? 'Feld konnte nicht gespeichert werden');
+    } finally {
+      setSavingField(false);
+    }
+  };
+
   if (loading) {
     return (
       <MemberLayout>
@@ -371,6 +413,72 @@ export default function RegistrationDetail() {
   const additionalDocs = Array.isArray(r.additionalDocuments) ? r.additionalDocuments : [];
   const isPaperRegistration = !!(r?.paper?.originalUploadedAt || fileApplication);
   const canDelete = normalizeStatusEnum(r.status) === RegistrationStatus.WAITING_UPLOAD;
+  const eligibility = r.eligibilityToPlay || r.eligibility || {};
+  const eligibilityPath = r.eligibilityToPlay ? 'eligibilityToPlay' : 'eligibility';
+  // Older imports used different names; new registrations consistently use
+  // `postalCode`. Keep all variants visible instead of hiding a valid PLZ.
+  const postalCode = r.postalCode ?? r.zip ?? r.postcode ?? r.plz;
+  const postalCodePath = r.postalCode !== undefined
+    ? 'postalCode'
+    : r.zip !== undefined
+      ? 'zip'
+      : '';
+  const field = (label: string, path: string, value: any, display = val(value), editable = true) => ({ label, path, value, display, editable });
+  const detailSections = [
+    ['Allgemein', [
+      field('Vorname', 'firstName', r.firstName), field('Nachname', 'lastName', r.lastName),
+      field('Geburtsdatum', 'birthDate', r.birthDate, formatDate(r.birthDate)), field('Geburtsort', 'birthCity', r.birthCity),
+      field('Geschlecht', 'gender', r.gender, formatGender(r.gender)), field('Mitgliedschaft', 'typeOfMembership', r.typeOfMembership, formatMembershipType(r.typeOfMembership)),
+      field('Eintritt ab', 'entryDate', r.entryDate, formatDate(r.entryDate)),
+    ]],
+    ['Kontakt & Adresse', [
+      field('Adresse', 'address', r.address), field('PLZ', postalCodePath, postalCode, val(postalCode), Boolean(postalCodePath)),
+      field('Ort', 'city', r.city), field('Telefon', 'phone', r.phone), field('Mobil', 'mobile', r.mobile), field('E-Mail', 'email', r.email),
+    ]],
+    ['Bankverbindung', [
+      field('Kontoinhaber', r?.bankAccount?.accountHolder !== undefined ? 'bankAccount.accountHolder' : 'bankAccount.accoountHolder', r?.bankAccount?.accountHolder ?? r?.bankAccount?.accoountHolder),
+      field('IBAN', 'bankAccount.iban', r?.bankAccount?.iban), field('BIC', 'bankAccount.bic', r?.bankAccount?.bic), field('Bankname', 'bankAccount.bankName', r?.bankAccount?.bankName),
+      field('SEPA-Einzug', 'bankAccount.checkSEPA', r?.bankAccount?.checkSEPA, bool(r?.bankAccount?.checkSEPA)),
+    ]],
+    ['Einverständnisse', [
+      field('Haftungsausschluss', 'checkDisclaimerInjuries', r.checkDisclaimerInjuries, bool(r.checkDisclaimerInjuries)),
+      field('Ehrenkodex', 'checkCoodeOfHonor', r.checkCoodeOfHonor, bool(r.checkCoodeOfHonor)),
+      field('Aufsichtspflicht', 'checkDutyOfSupervision', r.checkDutyOfSupervision, bool(r.checkDutyOfSupervision)),
+    ]],
+    ['Datenschutz', Object.entries({
+      'Kontakt: Telefon': ['checkContactPhone', r?.dataProtection?.checkContactPhone], 'Kontakt: E-Mail': ['checkContactEmail', r?.dataProtection?.checkContactEmail],
+      Homepage: ['checkPublishHomepage', r?.dataProtection?.checkPublishHomepage], Facebook: ['checkPublishFacebook', r?.dataProtection?.checkPublishFacebook],
+      Instagram: ['checkPublishInstagram', r?.dataProtection?.checkPublishInstagram], Presse: ['checkPublishNewspaper', r?.dataProtection?.checkPublishNewspaper],
+      Sonstiges: ['checkPublishOtherSocialMedia', r?.dataProtection?.checkPublishOtherSocialMedia], 'DSGVO (Kind)': ['checkDataProtection', r?.dataProtection?.checkDataProtection],
+      'Erziehungsberechtigte/r': ['adultName', r?.dataProtection?.adultName], 'DSGVO (Erwachsene)': ['checkDataProtectionAdult', r?.dataProtection?.checkDataProtectionAdult],
+      Bildnis: ['checkPictureConsent', r?.dataProtection?.checkPictureConsent], 'FUSSBALL.DE': ['checkPictureConsentFussballDe', r?.dataProtection?.checkPictureConsentFussballDe],
+      'Spielerfoto-Nutzung': ['checkUseOfPlayerPicture', r?.dataProtection?.checkUseOfPlayerPicture], Spielberichte: ['checkGameReports', r?.dataProtection?.checkGameReports],
+      Spielerprofil: ['checkPlayerProfile', r?.dataProtection?.checkPlayerProfile],
+    }).map(([label, pair]) => {
+      const [key, value] = pair as [string, any];
+      return field(label, `dataProtection.${key}`, value, typeof value === 'boolean' ? bool(value) : val(value));
+    })],
+    ['Gesundheit', [
+      field('Klassifizierung', 'health.playClassification', r?.health?.playClassification), field('Keine Erkrankungen', 'health.checkNoInjuries', r?.health?.checkNoInjuries, bool(r?.health?.checkNoInjuries)),
+      field('Bedingt tauglich', 'health.checkInjuries', r?.health?.checkInjuries, bool(r?.health?.checkInjuries)), field('Einschränkungen', 'health.injuries', r?.health?.injuries),
+      field('Medikamente', 'health.checkDrugs', r?.health?.checkDrugs), field('Angaben bestätigt', 'health.checkHealthClaim', r?.health?.checkHealthClaim, bool(r?.health?.checkHealthClaim)),
+    ]],
+    ['Spielberechtigung', [
+      field('Antragsart', `${eligibilityPath}.typeOfApplication`, eligibility.typeOfApplication, formatTypeOfApplication(eligibility.typeOfApplication)),
+      field('Nachweisart', `${eligibilityPath}.typeOfCheck`, eligibility.typeOfCheck, formatCheckType(eligibility.typeOfCheck)), field('Passnummer', `${eligibilityPath}.passNo`, eligibility.passNo),
+      field('Bisheriger Verein', `${eligibilityPath}.oldTeam`, eligibility.oldTeam), field('Alter Verband', `${eligibilityPath}.oldAssociation`, eligibility.oldAssociation),
+      field('Austritt am', `${eligibilityPath}.exitDate`, eligibility.exitDate, formatDate(eligibility.exitDate)), field('Verbandsstrafe besteht', `${eligibilityPath}.existingPenalty`, eligibility.existingPenalty, bool(eligibility.existingPenalty)),
+      field('Strafe ausstehend', `${eligibilityPath}.activePenalty`, eligibility.activePenalty, bool(eligibility.activePenalty)), field('Staatsangehörigkeit', `${eligibilityPath}.stateOfOrigin`, eligibility.stateOfOrigin),
+      field('Geburtsort', `${eligibilityPath}.birthCity`, eligibility.birthCity), field('Letzter Wohnort Ausland', `${eligibilityPath}.lastCityInForeignCountry`, eligibility.lastCityInForeignCountry),
+      field('Land/Staat', `${eligibilityPath}.lastCountry`, eligibility.lastCountry), field('In DE seit', `${eligibilityPath}.inGermanySince`, eligibility.inGermanySince, formatDate(eligibility.inGermanySince)),
+      field('Vornamen Eltern', `${eligibilityPath}.firstNameOfFatherAndMother`, eligibility.firstNameOfFatherAndMother), field('Richtigkeit bestätigt', `${eligibilityPath}.checkCorrectness`, eligibility.checkCorrectness, bool(eligibility.checkCorrectness)),
+    ]],
+    ['System', [
+      field('Erfassung', '', isPaperRegistration ? 'Papieranmeldung' : 'Online-Anmeldung', isPaperRegistration ? 'Papieranmeldung' : 'Online-Anmeldung', false),
+      field('E-Mail (Verifizierung)', 'emailForVerification', r.emailForVerification), field('Status', '', r.status, val(r.status), false),
+      field('Angelegt', '', r.createdAt, formatDate(r.createdAt, true), false), field('Aktualisiert', '', r.updatedAt, formatDate(r.updatedAt, true), false), field('Registrierungs-ID', '', r._id, val(r._id), false),
+    ]],
+  ] as const;
 
   return (
     <MemberLayout>
@@ -622,111 +730,50 @@ export default function RegistrationDetail() {
                     <Button type="primary" onClick={jsonExport}>JSON exportieren</Button>
                   </Space>
 
-                  <Descriptions title="Allgemein" bordered column={1} size="small">
-                    <Descriptions.Item label="Vorname">{val(r.firstName)}</Descriptions.Item>
-                    <Descriptions.Item label="Nachname">{val(r.lastName)}</Descriptions.Item>
-                    <Descriptions.Item label="Geburtsdatum">{r.birthDate && new Date(r.birthDate).toLocaleDateString()}</Descriptions.Item>
-                    <Descriptions.Item label="Geburtsort">{val(r.birthCity)}</Descriptions.Item>
-                    <Descriptions.Item label="Geschlecht">{formatGender(r.gender)}</Descriptions.Item>
-                    <Descriptions.Item label="Mitgliedschaft">{formatMembershipType(r.typeOfMembership)}</Descriptions.Item>
-                    <Descriptions.Item label="Eintritt ab">{formatDate(r.entryDate)}</Descriptions.Item>
-                  </Descriptions>
+                  {detailSections.map(([title, fields]) => (
+                    <Descriptions key={title} title={title} bordered column={1} size="small">
+                      {fields.map((item) => (
+                        <Descriptions.Item key={item.label} label={item.label}>
+                          <Space size={4} wrap>
+                            <span>{item.display}</span>
+                            <Tooltip title="Wert kopieren">
+                              <Button type="text" size="small" icon={<CopyOutlined />} onClick={() => copyValue(item.display)} />
+                            </Tooltip>
+                            {item.editable && (
+                              <Tooltip title="Wert ändern">
+                                <Button type="text" size="small" icon={<EditOutlined />} onClick={() => openEdit(item.label, item.path, item.value)} />
+                              </Tooltip>
+                            )}
+                          </Space>
+                        </Descriptions.Item>
+                      ))}
+                    </Descriptions>
+                  ))}
 
-                  <Descriptions title="Kontakt & Adresse" bordered column={1} size="small">
-                    <Descriptions.Item label="Adresse">{val(r.address)}</Descriptions.Item>
-                    <Descriptions.Item label="PLZ">{val(r.zip)}</Descriptions.Item>
-                    <Descriptions.Item label="Ort">{val(r.city)}</Descriptions.Item>
-                    <Descriptions.Item label="Telefon">{val(r.phone)}</Descriptions.Item>
-                    <Descriptions.Item label="Mobil">{val(r.mobile)}</Descriptions.Item>
-                    <Descriptions.Item label="E-Mail">{val(r.email)}</Descriptions.Item>
-                  </Descriptions>
-
-                  <Descriptions title="Bankverbindung" bordered column={1} size="small">
-                    <Descriptions.Item label="Kontoinhaber">{val(r?.bankAccount?.accountHolder || r?.bankAccount?.accoountHolder)}</Descriptions.Item>
-                    <Descriptions.Item label="IBAN">{val(r?.bankAccount?.iban)}</Descriptions.Item>
-                    <Descriptions.Item label="BIC">{val(r?.bankAccount?.bic)}</Descriptions.Item>
-                    <Descriptions.Item label="Bankname">{val(r?.bankAccount?.bankName)}</Descriptions.Item>
-                    <Descriptions.Item label="SEPA-Einzug">{bool(r?.bankAccount?.checkSEPA)}</Descriptions.Item>
-                  </Descriptions>
-
-                  <Descriptions title="Einverständnisse" bordered column={1} size="small">
-                    <Descriptions.Item label="Haftungsausschluss">{bool(r.checkDisclaimerInjuries)}</Descriptions.Item>
-                    <Descriptions.Item label="Ehrenkodex">{bool(r.checkCoodeOfHonor)}</Descriptions.Item>
-                    <Descriptions.Item label="Aufsichtspflicht">{bool(r.checkDutyOfSupervision)}</Descriptions.Item>
-                  </Descriptions>
-
-                  <Descriptions title="Datenschutz" bordered column={1} size="small">
-                    <Descriptions.Item label="Kontakt: Telefon">{bool(r?.dataProtection?.checkContactPhone)}</Descriptions.Item>
-                    <Descriptions.Item label="Kontakt: E-Mail">{bool(r?.dataProtection?.checkContactEmail)}</Descriptions.Item>
-                    <Descriptions.Item label="Homepage">{bool(r?.dataProtection?.checkPublishHomepage)}</Descriptions.Item>
-                    <Descriptions.Item label="Facebook">{bool(r?.dataProtection?.checkPublishFacebook)}</Descriptions.Item>
-                    <Descriptions.Item label="Instagram">{bool(r?.dataProtection?.checkPublishInstagram)}</Descriptions.Item>
-                    <Descriptions.Item label="Presse">{bool(r?.dataProtection?.checkPublishNewspaper)}</Descriptions.Item>
-                    <Descriptions.Item label="Sonstiges">{bool(r?.dataProtection?.checkPublishOtherSocialMedia)}</Descriptions.Item>
-                    <Descriptions.Item label="DSGVO (Kind)">{bool(r?.dataProtection?.checkDataProtection)}</Descriptions.Item>
-                    <Descriptions.Item label="Erziehungsberechtigte/r">{val(r?.dataProtection?.adultName)}</Descriptions.Item>
-                    <Descriptions.Item label="DSGVO (Erwachsene)">{bool(r?.dataProtection?.checkDataProtectionAdult)}</Descriptions.Item>
-                    <Descriptions.Item label="Bildnis">{bool(r?.dataProtection?.checkPictureConsent)}</Descriptions.Item>
-                    <Descriptions.Item label="FUSSBALL.DE">{bool(r?.dataProtection?.checkPictureConsentFussballDe)}</Descriptions.Item>
-                    <Descriptions.Item label="Spielerfoto-Nutzung">{bool(r?.dataProtection?.checkUseOfPlayerPicture)}</Descriptions.Item>
-                    <Descriptions.Item label="Spielberichte">{bool(r?.dataProtection?.checkGameReports)}</Descriptions.Item>
-                    <Descriptions.Item label="Spielerprofil">{bool(r?.dataProtection?.checkPlayerProfile)}</Descriptions.Item>
-                  </Descriptions>
-
-                  <Descriptions title="Gesundheit" bordered column={1} size="small">
-                    <Descriptions.Item label="Klassifizierung">{val(r?.health?.playClassification)}</Descriptions.Item>
-                    <Descriptions.Item label="Keine Erkrankungen">{bool(r?.health?.checkNoInjuries)}</Descriptions.Item>
-                    <Descriptions.Item label="Bedingt tauglich">{bool(r?.health?.checkInjuries)}</Descriptions.Item>
-                    <Descriptions.Item label="Einschränkungen">{val(r?.health?.injuries)}</Descriptions.Item>
-                    <Descriptions.Item label="Medikamente">{val(r?.health?.checkDrugs)}</Descriptions.Item>
-                    <Descriptions.Item label="Angaben bestätigt">{bool(r?.health?.checkHealthClaim)}</Descriptions.Item>
-                  </Descriptions>
-
-                  <Descriptions title="Spielberechtigung" bordered column={1} size="small">
-                    <Descriptions.Item label="Antragsart">
-                    {formatTypeOfApplication(r?.eligibilityToPlay?.typeOfApplication || r?.eligibility?.typeOfApplication)}
-                  </Descriptions.Item>
-
-                  <Descriptions.Item label="Nachweisart">
-                    {formatCheckType(r?.eligibilityToPlay?.typeOfCheck || r?.eligibility?.typeOfCheck)}
-                  </Descriptions.Item>
-                    <Descriptions.Item label="Passnummer">{val(r?.eligibilityToPlay?.passNo || r?.eligibility?.passNo)}</Descriptions.Item>
-                    <Descriptions.Item label="Bisheriger Verein">{val(r?.eligibilityToPlay?.oldTeam || r?.eligibility?.oldTeam)}</Descriptions.Item>
-                    <Descriptions.Item label="Alter Verband">{val(r?.eligibilityToPlay?.oldAssociation || r?.eligibility?.oldAssociation)}</Descriptions.Item>
-                    <Descriptions.Item label="Austritt am">
-                      {(r?.eligibilityToPlay?.exitDate || r?.eligibility?.exitDate) &&
-                        new Date(r?.eligibilityToPlay?.exitDate || r?.eligibility?.exitDate).toLocaleDateString()}
-                    </Descriptions.Item>
-                    <Descriptions.Item label="Verbandsstrafe besteht">{bool(r?.eligibilityToPlay?.existingPenalty || r?.eligibility?.existingPenalty)}</Descriptions.Item>
-                    <Descriptions.Item label="Strafe ausstehend">{bool(r?.eligibilityToPlay?.activePenalty || r?.eligibility?.activePenalty)}</Descriptions.Item>
-                    <Descriptions.Item label="Staatsangehörigkeit">{val(r?.eligibilityToPlay?.stateOfOrigin || r?.eligibility?.stateOfOrigin)}</Descriptions.Item>
-                    <Descriptions.Item label="Geburtsort">{val(r?.eligibilityToPlay?.birthCity || r?.eligibility?.birthCity)}</Descriptions.Item>
-                    <Descriptions.Item label="Letzter Wohnort Ausland">{val(r?.eligibilityToPlay?.lastCityInForeignCountry || r?.eligibility?.lastCityInForeignCountry)}</Descriptions.Item>
-                    <Descriptions.Item label="Land/Staat">{val(r?.eligibilityToPlay?.lastCountry || r?.eligibility?.lastCountry)}</Descriptions.Item>
-                    <Descriptions.Item label="In DE seit">
-                      {(r?.eligibilityToPlay?.inGermanySince || r?.eligibility?.inGermanySince) &&
-                        formatDate(r?.eligibilityToPlay?.inGermanySince || r?.eligibility?.inGermanySince)}
-                    </Descriptions.Item>
-                    <Descriptions.Item label="Vornamen Eltern">{val(r?.eligibilityToPlay?.firstNameOfFatherAndMother || r?.eligibility?.firstNameOfFatherAndMother)}</Descriptions.Item>
-                    <Descriptions.Item label="Richtigkeit bestätigt">{bool(r?.eligibilityToPlay?.checkCorrectness || r?.eligibility?.checkCorrectness)}</Descriptions.Item>
-                  </Descriptions>
-
-                  <Descriptions title="System" bordered column={1} size="small">
-                    <Descriptions.Item label="Erfassung">
-                      {isPaperRegistration ? 'Papieranmeldung' : 'Online-Anmeldung'}
-                    </Descriptions.Item>
-                    <Descriptions.Item label="E-Mail (Verifizierung)">{val(r.emailForVerification)}</Descriptions.Item>
-                    <Descriptions.Item label="Status">{val(r.status)}</Descriptions.Item>
-                    <Descriptions.Item label="Angelegt">{formatDate(r.createdAt, true)}</Descriptions.Item>
-                    <Descriptions.Item label="Aktualisiert">{formatDate(r.updatedAt, true)}</Descriptions.Item>
-                    <Descriptions.Item label="Registrierungs-ID">{val(r._id)}</Descriptions.Item>
-                  </Descriptions>
                 </div>
               ),
             },
           ]}
         />
       </Card>
+      <Modal
+        title={editField ? `${editField.label} ändern` : 'Feld ändern'}
+        open={!!editField}
+        onCancel={() => setEditField(null)}
+        onOk={saveField}
+        okText="Änderung speichern"
+        cancelText="Abbrechen"
+        confirmLoading={savingField}
+        destroyOnClose
+      >
+        <Text type="secondary">Die Änderung überschreibt den bisher gespeicherten Wert.</Text>
+        <Input.TextArea
+          value={editValue}
+          onChange={(event) => setEditValue(event.target.value)}
+          autoSize={{ minRows: 2, maxRows: 6 }}
+          style={{ marginTop: 12 }}
+        />
+      </Modal>
     </MemberLayout>
   );
 }
