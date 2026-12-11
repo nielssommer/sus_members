@@ -1,21 +1,46 @@
 'use client';
 
 import React, { useEffect, useState } from 'react';
-import { Card, Checkbox, Input, Select, Table, Tag } from 'antd';
+import { Button, Card, Checkbox, Input, message, Modal, Select, Space, Table, Tag } from 'antd';
 import MemberLayout from '../_components/MemberLayout';
 const API_BASE = process.env.NEXT_PUBLIC_API_URL ?? '';
+const VIEW_STORAGE_KEY = 'sus.registration-list-view.v1';
+
+type StoredView = {
+  q?: string;
+  showDone?: boolean;
+  status?: string;
+  applicationType?: string;
+  page?: number;
+};
 
 export default function RegistrationsList() {
+  const [restoredView] = useState<StoredView>(() => {
+    if (typeof window === 'undefined') return {};
+    try {
+      return JSON.parse(localStorage.getItem(VIEW_STORAGE_KEY) ?? '{}');
+    } catch {
+      return {};
+    }
+  });
   const [data, setData] = useState<any[]>([]);
-  const [q, setQ] = useState('');
-  const [showDone, setShowDone] = useState(false);
-  const [status, setStatus] = useState<string | undefined>();
-  const [applicationType, setApplicationType] = useState<string | undefined>();
+  const [q, setQ] = useState(restoredView.q ?? '');
+  const [showDone, setShowDone] = useState(restoredView.showDone ?? false);
+  const [status, setStatus] = useState<string | undefined>(restoredView.status);
+  const [applicationType, setApplicationType] = useState<string | undefined>(restoredView.applicationType);
+  const [page, setPage] = useState(restoredView.page ?? 1);
+  const [selectedIds, setSelectedIds] = useState<React.Key[]>([]);
+  const [exportOpen, setExportOpen] = useState(false);
+  const [exporting, setExporting] = useState(false);
+  const [department, setDepartment] = useState('Fußball');
+  const [contribution, setContribution] = useState('');
+  const [membershipStart, setMembershipStart] = useState(new Date().toISOString().slice(0, 10));
 
-  const load = async (filters?: { status?: string; applicationType?: string }) => {
+  const load = async (filters?: { q?: string; status?: string; applicationType?: string }) => {
     const at = localStorage.getItem('accessToken');
     const params = new URLSearchParams();
-    if (q.trim()) params.set('q', q.trim());
+    const search = filters && 'q' in filters ? filters.q ?? '' : q;
+    if (search.trim()) params.set('q', search.trim());
     const selectedStatus = filters && 'status' in filters ? filters.status : status;
     const selectedApplicationType = filters && 'applicationType' in filters
       ? filters.applicationType
@@ -26,24 +51,84 @@ export default function RegistrationsList() {
       headers: { Authorization: `Bearer ${at}` },
     });
     setData(await res.json());
+    setSelectedIds([]);
   };
   useEffect(() => { load(); /* eslint-disable-next-line */ }, []);
+  useEffect(() => {
+    localStorage.setItem(VIEW_STORAGE_KEY, JSON.stringify({ q, showDone, status, applicationType, page }));
+  }, [q, showDone, status, applicationType, page]);
 
   const filteredData = showDone
     ? data
     : data.filter((r) => status === 'DONE' || String(r?.status).toUpperCase() !== 'DONE');
 
+  const selectedRows = filteredData.filter((row) => selectedIds.includes(row._id));
+  const incompleteRows = selectedRows.filter((row) =>
+    !row.firstName || !row.lastName || !row.birthDate || !row.address || !(row.postalCode || row.zip) || !row.city,
+  );
+
+  const createDfbnetCsv = async () => {
+    if (!selectedIds.length) return;
+    if (incompleteRows.length) {
+      message.error(`${incompleteRows.length} ausgewählte Anmeldung(en) haben unvollständige Pflichtdaten.`);
+      return;
+    }
+    setExporting(true);
+    try {
+      const at = localStorage.getItem('accessToken');
+      const res = await fetch(`${API_BASE}/admin/registrations/dfbnet-export`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${at}` },
+        body: JSON.stringify({ ids: selectedIds, department, contribution, membershipStart }),
+      });
+      const result = await res.json().catch(() => null);
+      if (!res.ok) throw new Error(result?.message ?? 'DFBnet-Export konnte nicht erstellt werden');
+      const url = URL.createObjectURL(new Blob([result.csv], { type: 'text/csv;charset=utf-8' }));
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = result.filename;
+      link.click();
+      URL.revokeObjectURL(url);
+      setExportOpen(false);
+      message.success(`${selectedIds.length} Mitglied(er) für DFBnet exportiert.`);
+      await load();
+    } catch (error: any) {
+      message.error(error?.message ?? 'DFBnet-Export konnte nicht erstellt werden');
+    } finally {
+      setExporting(false);
+    }
+  };
+
+  const markDfbnetImported = async () => {
+    if (!selectedIds.length) return;
+    try {
+      const at = localStorage.getItem('accessToken');
+      const res = await fetch(`${API_BASE}/admin/registrations/dfbnet-imported`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${at}` },
+        body: JSON.stringify({ ids: selectedIds }),
+      });
+      const result = await res.json().catch(() => null);
+      if (!res.ok) throw new Error(result?.message ?? 'Übernahmestatus konnte nicht gespeichert werden');
+      message.success('Als in DFBnet übernommen markiert.');
+      await load();
+    } catch (error: any) {
+      message.error(error?.message ?? 'Übernahmestatus konnte nicht gespeichert werden');
+    }
+  };
+
   return (
     <MemberLayout>
       <Card title="Registrierungen">
         <div style={{ display: 'flex', flexWrap: 'wrap', gap: 12, marginBottom: 12, alignItems: 'center' }}>
-          <Input.Search placeholder="Name/E-Mail" value={q} onChange={e=>setQ(e.target.value)} onSearch={() => load()} style={{ maxWidth: 360 }} />
+          <Input.Search placeholder="Name/E-Mail" value={q} onChange={e=>setQ(e.target.value)} onSearch={() => { setPage(1); load({ q }); }} style={{ maxWidth: 360 }} />
           <Select
             allowClear
             placeholder="Status filtern"
             value={status}
             onChange={(value) => {
               setStatus(value);
+              setPage(1);
               load({ status: value });
             }}
             style={{ minWidth: 230 }}
@@ -64,6 +149,7 @@ export default function RegistrationsList() {
             value={applicationType}
             onChange={(value) => {
               setApplicationType(value);
+              setPage(1);
               load({ applicationType: value });
             }}
             style={{ minWidth: 240 }}
@@ -74,13 +160,24 @@ export default function RegistrationsList() {
               { value: '4', label: 'Zweitschrift' },
             ]}
           />
-          <Checkbox checked={showDone} onChange={(e) => setShowDone(e.target.checked)}>
+          <Checkbox checked={showDone} onChange={(e) => { setShowDone(e.target.checked); setPage(1); }}>
             Fertige Registrierungen anzeigen
           </Checkbox>
         </div>
+        <Space style={{ marginBottom: 12 }} wrap>
+          <Button type="primary" disabled={!selectedIds.length} onClick={() => setExportOpen(true)}>
+            Auswahl für DFBnet exportieren ({selectedIds.length})
+          </Button>
+          <Button disabled={!selectedIds.length} onClick={markDfbnetImported}>
+            Als in DFBnet übernommen markieren
+          </Button>
+          {incompleteRows.length > 0 && <Tag color="error">{incompleteRows.length} Auswahl(en) unvollständig</Tag>}
+        </Space>
         <Table
           rowKey={(r) => r._id}
           dataSource={filteredData}
+          rowSelection={{ selectedRowKeys: selectedIds, onChange: setSelectedIds }}
+          pagination={{ current: page, onChange: (nextPage) => setPage(nextPage) }}
           columns={[
             { title: 'Name', dataIndex: 'lastName', render: (_:any, r:any) => `${r.firstName} ${r.lastName}` },
             { title: 'Geburtsdatum', dataIndex: 'birthDate', render: (v:string)=> new Date(v).toLocaleDateString() },
@@ -108,9 +205,36 @@ export default function RegistrationsList() {
               },
             },
             { title: 'Status', dataIndex: 'status', render: (s:string)=> <Tag>{s}</Tag> },
+            {
+              title: 'DFBnet',
+              render: (_: any, r: any) => r?.dfbnet?.importedAt
+                ? <Tag color="success">Übernommen</Tag>
+                : r?.dfbnet?.exportedAt
+                  ? <Tag color="processing">Exportiert</Tag>
+                  : <Tag>Offen</Tag>,
+            },
             { title: 'Aktion', render: (_:any, r:any)=> <a href={`/member/registrations/${r._id}`}>Details</a> },
           ]}
         />
+        <Modal
+          title="DFBnet-CSV vorbereiten"
+          open={exportOpen}
+          onCancel={() => setExportOpen(false)}
+          onOk={createDfbnetCsv}
+          okText="CSV herunterladen"
+          cancelText="Abbrechen"
+          confirmLoading={exporting}
+          okButtonProps={{ disabled: !department.trim() || !membershipStart || incompleteRows.length > 0 }}
+        >
+          <p>Die CSV enthält {selectedIds.length} ausgewählte Mitglied(er). In DFBnet müssen Abteilung und Beitrag exakt so angelegt sein.</p>
+          <label>Abteilung</label>
+          <Input value={department} onChange={(event) => setDepartment(event.target.value)} placeholder="z. B. Fußball" style={{ margin: '4px 0 12px' }} />
+          <label>Beitragsbezeichnung (optional)</label>
+          <Input value={contribution} onChange={(event) => setContribution(event.target.value)} placeholder="exakte DFBnet-Bezeichnung" style={{ margin: '4px 0 12px' }} />
+          <label>Eintritts- und Beitragsbeginn</label>
+          <Input type="date" value={membershipStart} onChange={(event) => setMembershipStart(event.target.value)} style={{ marginTop: 4 }} />
+          {incompleteRows.length > 0 && <p style={{ color: '#cf1322', marginTop: 12 }}>Unvollständige Datensätze: {incompleteRows.map((row) => `${row.firstName} ${row.lastName}`).join(', ')}</p>}
+        </Modal>
       </Card>
     </MemberLayout>
   );
