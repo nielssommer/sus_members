@@ -73,6 +73,9 @@ export default function Home() {
                 >
                   Status prüfen
                 </Button>
+                <Button size="large" shape="round" onClick={() => go('/cancellation')}>
+                  Mitgliedschaft kündigen
+                </Button>
                 <Button
                   size="large"
                   shape="round"

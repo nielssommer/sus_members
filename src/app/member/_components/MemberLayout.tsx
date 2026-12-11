@@ -51,7 +51,7 @@ export default function MemberLayout({ children, title, subtitle, extra }: Membe
 
   const items = [
     { key: '/member', label: 'Übersicht', icon: <ProfileOutlined /> },
-    ...(isGF ? [{ key: '/member/registrations', label: 'Registrierungen', icon: <FileSearchOutlined /> }] : []),
+    ...(isGF ? [{ key: '/member/registrations', label: 'Registrierungen', icon: <FileSearchOutlined /> }, { key: '/member/cancellations', label: 'Kündigungen', icon: <FileSearchOutlined /> }] : []),
     ...(isJV ? [{ key: '/member/teams', label: 'Mannschaften', icon: <TeamOutlined /> }] : []),
     ...((isJV || isTrainer) ? [{ key: '/member/polls', label: 'Abstimmungen', icon: <MessageOutlined /> }] : []),
     ...[{ key: '/member/calendar', label: 'Kalendar', icon: <InboxOutlined /> }],
