@@ -2,6 +2,7 @@
 
 import React, { useEffect, useState } from 'react';
 import { Button, Card, Checkbox, Input, message, Modal, Select, Space, Table, Tag } from 'antd';
+import { SettingOutlined } from '@ant-design/icons';
 import MemberLayout from '../_components/MemberLayout';
 const API_BASE = process.env.NEXT_PUBLIC_API_URL ?? '';
 const VIEW_STORAGE_KEY = 'sus.registration-list-view.v1';
@@ -32,9 +33,12 @@ export default function RegistrationsList() {
   const [selectedIds, setSelectedIds] = useState<React.Key[]>([]);
   const [exportOpen, setExportOpen] = useState(false);
   const [exporting, setExporting] = useState(false);
-  const [department, setDepartment] = useState('Fußball');
-  const [contribution, setContribution] = useState('');
+  const [department, setDepartment] = useState('Fußball Jugend');
+  const [contribution, setContribution] = useState('09 | Fußball Jugend | Mitgliedsbeitrag jährlich | 96,00 / Jahr');
   const [membershipStart, setMembershipStart] = useState(new Date().toISOString().slice(0, 10));
+  const [paymentType, setPaymentType] = useState('Überweisung');
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [savingSettings, setSavingSettings] = useState(false);
 
   const load = async (filters?: { q?: string; status?: string; applicationType?: string }) => {
     const at = localStorage.getItem('accessToken');
@@ -53,7 +57,16 @@ export default function RegistrationsList() {
     setData(await res.json());
     setSelectedIds([]);
   };
-  useEffect(() => { load(); /* eslint-disable-next-line */ }, []);
+  const loadDfbnetSettings = async () => {
+    const token = localStorage.getItem('accessToken');
+    const res = await fetch(`${API_BASE}/admin/registrations/dfbnet-settings`, { headers: { Authorization: `Bearer ${token}` } });
+    if (!res.ok) return;
+    const settings = await res.json();
+    setDepartment(settings.department);
+    setContribution(settings.contribution);
+    setPaymentType(settings.paymentType);
+  };
+  useEffect(() => { load(); loadDfbnetSettings(); /* eslint-disable-next-line */ }, []);
   useEffect(() => {
     localStorage.setItem(VIEW_STORAGE_KEY, JSON.stringify({ q, showDone, status, applicationType, page }));
   }, [q, showDone, status, applicationType, page]);
@@ -79,7 +92,7 @@ export default function RegistrationsList() {
       const res = await fetch(`${API_BASE}/admin/registrations/dfbnet-export`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${at}` },
-        body: JSON.stringify({ ids: selectedIds, department, contribution, membershipStart }),
+        body: JSON.stringify({ ids: selectedIds, department, contribution, membershipStart, paymentType }),
       });
       const result = await res.json().catch(() => null);
       if (!res.ok) throw new Error(result?.message ?? 'DFBnet-Export konnte nicht erstellt werden');
@@ -115,6 +128,23 @@ export default function RegistrationsList() {
     } catch (error: any) {
       message.error(error?.message ?? 'Übernahmestatus konnte nicht gespeichert werden');
     }
+  };
+
+  const saveDfbnetSettings = async () => {
+    setSavingSettings(true);
+    try {
+      const token = localStorage.getItem('accessToken');
+      const res = await fetch(`${API_BASE}/admin/registrations/dfbnet-settings`, {
+        method: 'PATCH', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+        body: JSON.stringify({ department, contribution, paymentType }),
+      });
+      const result = await res.json().catch(() => null);
+      if (!res.ok) throw new Error(result?.message ?? 'Vorgaben konnten nicht gespeichert werden');
+      setSettingsOpen(false);
+      message.success('DFBnet-Vorgaben gespeichert.');
+    } catch (error: any) {
+      message.error(error?.message ?? 'Vorgaben konnten nicht gespeichert werden');
+    } finally { setSavingSettings(false); }
   };
 
   return (
@@ -165,6 +195,7 @@ export default function RegistrationsList() {
           </Checkbox>
         </div>
         <Space style={{ marginBottom: 12 }} wrap>
+          <Button icon={<SettingOutlined />} onClick={() => setSettingsOpen(true)}>DFBnet-Vorgaben</Button>
           <Button type="primary" disabled={!selectedIds.length} onClick={() => setExportOpen(true)}>
             Auswahl für DFBnet exportieren ({selectedIds.length})
           </Button>
@@ -233,7 +264,24 @@ export default function RegistrationsList() {
           <Input value={contribution} onChange={(event) => setContribution(event.target.value)} placeholder="exakte DFBnet-Bezeichnung" style={{ margin: '4px 0 12px' }} />
           <label>Eintritts- und Beitragsbeginn</label>
           <Input type="date" value={membershipStart} onChange={(event) => setMembershipStart(event.target.value)} style={{ marginTop: 4 }} />
+          <label style={{ display: 'block', marginTop: 12 }}>Zahlungsart</label>
+          <Select value={paymentType} onChange={setPaymentType} style={{ width: '100%', marginTop: 4 }} options={[
+            { value: 'Überweisung', label: 'Überweisung' },
+            { value: 'Lastschrift', label: 'Lastschrift' },
+            { value: 'Bar', label: 'Bar' },
+          ]} />
           {incompleteRows.length > 0 && <p style={{ color: '#cf1322', marginTop: 12 }}>Unvollständige Datensätze: {incompleteRows.map((row) => `${row.firstName} ${row.lastName}`).join(', ')}</p>}
+        </Modal>
+        <Modal title="DFBnet-Vorgaben" open={settingsOpen} onCancel={() => setSettingsOpen(false)} onOk={saveDfbnetSettings} okText="Speichern" cancelText="Abbrechen" confirmLoading={savingSettings}>
+          <p>Diese Werte werden für alle Geschäftsführer beim nächsten DFBnet-Export vorausgefüllt.</p>
+          <label>Standard-Abteilung</label>
+          <Input value={department} onChange={(event) => setDepartment(event.target.value)} style={{ margin: '4px 0 12px' }} />
+          <label>Regelmäßiger Mitgliedsbeitrag</label>
+          <Input value={contribution} onChange={(event) => setContribution(event.target.value)} style={{ margin: '4px 0 12px' }} />
+          <label>Standard-Zahlungsart</label>
+          <Select value={paymentType} onChange={setPaymentType} style={{ width: '100%', marginTop: 4 }} options={[
+            { value: 'Überweisung', label: 'Überweisung' }, { value: 'Lastschrift', label: 'Lastschrift' }, { value: 'Bar', label: 'Bar' },
+          ]} />
         </Modal>
       </Card>
     </MemberLayout>
