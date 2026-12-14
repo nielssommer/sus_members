@@ -77,7 +77,8 @@ export default function RegistrationsList() {
 
   const selectedRows = filteredData.filter((row) => selectedIds.includes(row._id));
   const incompleteRows = selectedRows.filter((row) =>
-    !row.firstName || !row.lastName || !row.birthDate || !row.address || !(row.postalCode || row.zip) || !row.city,
+    !row.firstName || !row.lastName || !row.birthDate || !row.address || !(row.postalCode || row.zip) || !row.city
+      || (paymentType === 'Lastschrift' && (!((row.bankAccount?.accountHolder ?? row.bankAccount?.accoountHolder)) || !/^[A-Z]{2}\d{2}[A-Z0-9]{11,30}$/.test(String(row.bankAccount?.iban ?? '').replace(/\s/g, '')))),
   );
 
   const createDfbnetCsv = async () => {
@@ -270,6 +271,7 @@ export default function RegistrationsList() {
             { value: 'Lastschrift', label: 'Lastschrift' },
             { value: 'Bar', label: 'Bar' },
           ]} />
+          {paymentType === 'Lastschrift' && <p style={{ marginTop: 12 }}>Für Lastschrift werden Kontoinhaber und gültige IBAN aus der Anmeldung übernommen. Datensätze ohne diese Angaben sind vom Export ausgeschlossen.</p>}
           {incompleteRows.length > 0 && <p style={{ color: '#cf1322', marginTop: 12 }}>Unvollständige Datensätze: {incompleteRows.map((row) => `${row.firstName} ${row.lastName}`).join(', ')}</p>}
         </Modal>
         <Modal title="DFBnet-Vorgaben" open={settingsOpen} onCancel={() => setSettingsOpen(false)} onOk={saveDfbnetSettings} okText="Speichern" cancelText="Abbrechen" confirmLoading={savingSettings}>
